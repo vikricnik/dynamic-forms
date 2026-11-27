@@ -1,30 +1,51 @@
-from fastapi import FastAPI
-from pydantic import BaseModel, Field
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 
-app = FastAPI(
-    title="My Backend API",
-    description="API documentation powered by FastAPI and Swagger UI.",
-    version="1.0.0",
-)
+from database import Base, DbSession, engine
+from fastapi import FastAPI, HTTPException
+from models import ItemModel
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 
 
-class Item(BaseModel):
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
+    # Creates tables on startup (use Alembic migrations for production)
+    Base.metadata.create_all(bind=engine)
+    yield
+
+
+app = FastAPI(title="My Backend API", version="1.0.0", lifespan=lifespan)
+
+
+class ItemCreate(BaseModel):
     name: str = Field(..., examples=["Wireless Mouse"])
     price: float = Field(..., gt=0, examples=[29.99])
     in_stock: bool = True
 
 
-@app.get("/")
-def read_root():
-    return {"message": "Hello, FastAPI!"}
+class ItemRead(ItemCreate):
+    id: int
+    model_config = ConfigDict(from_attributes=True)
 
 
-@app.get("/items/{item_id}")
-def read_item(item_id: int, q: str | None = None):
-    return {"item_id": item_id, "q": q}
+@app.post("/items/", response_model=ItemRead, tags=["Items"])
+def create_item(item: ItemCreate, db: DbSession) -> ItemModel:
+    db_item = ItemModel(**item.model_dump())
+    db.add(db_item)
+    db.commit()
+    db.refresh(db_item)
+    return db_item
 
 
-@app.post("/items/", response_model=Item, tags=["Items"])
-def create_item(item: Item):
-    """Create a new item and return it."""
-    return item
+@app.get("/items/", response_model=list[ItemRead], tags=["Items"])
+def list_items(db: DbSession) -> list[ItemModel]:
+    return list(db.scalars(select(ItemModel)).all())
+
+
+@app.get("/items/{item_id}", response_model=ItemRead, tags=["Items"])
+def get_item(item_id: int, db: DbSession) -> ItemModel:
+    db_item = db.get(ItemModel, item_id)
+    if db_item is None:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return db_item
