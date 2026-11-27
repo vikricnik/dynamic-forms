@@ -2,7 +2,6 @@ from database import Base
 from sqlalchemy import Boolean, Float, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-
 class ItemModel(Base):
     __tablename__ = "items"
 
